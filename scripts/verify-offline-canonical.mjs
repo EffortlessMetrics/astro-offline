@@ -5,10 +5,16 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "node:http";
 import { chromium } from "@playwright/test";
-const { generateOfflineWorker } = await import(process.env.OFFLINE_PACKAGE_ROOT
+const { directoryPageUrl, generateOfflineWorker } = await import(process.env.OFFLINE_PACKAGE_ROOT
   ? pathToFileURL(join(process.env.OFFLINE_PACKAGE_ROOT, "src/integration.mjs")).href
   : "../src/integration.mjs");
 const root = await mkdtemp(join(tmpdir(), "offline-canonical-"));
+const encodedParts = ["notes", "café&tea%3F%23"];
+const encodedUrl = "/notes/caf%C3%A9%26tea%253F%2523/";
+assert.equal(directoryPageUrl(encodedParts), encodedUrl);
+assert.equal(directoryPageUrl([]), "/");
+for (const name of ["", ".", "..", "a/b", "a\\b", "a\0b"])
+  assert.throws(() => directoryPageUrl([name]), /literal filename segments/);
 const browser = await chromium.launch();
 try {
   for (const corpus of ["directory", "index-file"]) {
@@ -16,7 +22,7 @@ try {
     for (const stripQuery of [false, true]) {
       const policy = {
         cachePrefix: "canonical-contract-", workerFile: "sw.js",
-        pages: corpus === "directory" ? ["/", "/article/", "/nested/article/", "/with.dot/", "/offline/"] : [],
+        pages: corpus === "directory" ? ["/", "/article/", "/nested/article/", "/with.dot/", "/offline/", encodedParts] : [],
         globPatterns: ["**/relative.js", "release-index.html", ...(corpus === "index-file" ? ["**/index.html"] : [])],
         maxResources: 16, maxBytes: 16384,
         worker: { navigationStrategy: strategy, stripQuery, navigationFallback: corpus === "directory" ? "/offline/" : "/offline/index.html", navigationTimeoutMs: 100, excludedPrefixes: ["/private/"] },
@@ -30,6 +36,8 @@ try {
           if (["article", "nested/article", "with.dot"].includes(route))
             await writeFile(join(dir, route, "relative.js"), `window.relativeVersion=${JSON.stringify(version)};`);
         }
+        await mkdir(join(dir, ...encodedParts), { recursive: true });
+        await writeFile(join(dir, ...encodedParts, "index.html"), "<h1>Encoded article</h1>");
         await writeFile(join(dir, "release-index.html"), '<h1>Standalone</h1>');
         if (version === "a") receipts.a = await generateOfflineWorker(dir, policy);
       }
@@ -44,7 +52,7 @@ try {
         try {
           // Hold the worker release at A while online document bytes change.
           // Replacement installation/activation belongs to the freshness suite.
-          const file = join(root, corpus + strategy + stripQuery, url.pathname === "/sw.js" ? "a" : serving, url.pathname, ...(url.pathname.endsWith("/") ? ["index.html"] : []));
+          const file = join(root, corpus + strategy + stripQuery, url.pathname === "/sw.js" ? "a" : serving, decodeURIComponent(url.pathname), ...(url.pathname.endsWith("/") ? ["index.html"] : []));
           const body = await readFile(file);
           res.writeHead(200, { "Content-Type": url.pathname.endsWith(".js") ? "text/javascript" : "text/html", "Cache-Control": "no-store" }).end(body);
         } catch { res.writeHead(404).end("Missing"); }
@@ -73,6 +81,12 @@ try {
           assert.equal(await page.locator("h1").textContent(), "a", `${strategy}: ${path} must read verified article`);
           assert.equal(new URL(page.url()).pathname, "/article/");
           assert.equal(await page.evaluate(() => window.relativeVersion), "a");
+        }
+        assert.ok(receipts.a.urls.includes(corpus === "directory" ? encodedUrl : encodedUrl + "index.html"));
+        for (const path of [encodedUrl, encodedUrl.replace("%26", "&")]) {
+          await page.goto(origin + path);
+          assert.equal(await page.locator("h1").textContent(), "Encoded article");
+          assert.equal(new URL(page.url()).pathname, path);
         }
         const explicitAliases = ["/index.html", "/article/index.html", "/nested/article/index.html", "/with.dot/index.html"];
         for (const path of explicitAliases) {
