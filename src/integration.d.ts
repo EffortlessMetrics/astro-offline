@@ -15,7 +15,8 @@ export interface WorkerPolicy {
 export interface OfflineOptions {
   cachePrefix: string;
   workerFile?: string;
-  pages?: string[];
+  /** Strings use the legacy directory URL convention. Arrays hold literal directory names, with [] for the root. */
+  pages?: (string | string[])[];
   globPatterns: string[];
   globIgnores?: string[];
   maxResources?: number;
@@ -34,6 +35,7 @@ export interface OfflineReceipt {
   largestHtmlBytes: number;
   workbox: string;
 }
+export declare function directoryPageUrl(segments: string[]): string;
 export declare function generateOfflineWorker(
   directory: string,
   options: OfflineOptions,

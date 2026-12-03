@@ -63,6 +63,18 @@ export function installWorker(policy, entries, revision, prefix) {
   const excluded = (path) =>
     path === "/api" ||
     ["/api/", ...(policy.excludedPrefixes ?? [])].some((prefix) => path.startsWith(prefix));
+  // Hosts may serve the same segment as e.g. "a&b" or "a%26b". Match
+  // either spelling against verified entries, preserving segment boundaries.
+  const cachedPath = (path) => {
+    if (controller.getCacheKeyForURL(path)) return path;
+    try {
+      const canonical = path.split("/").map(part => encodeURIComponent(decodeURIComponent(part))).join("/");
+      if (canonical !== path && !excluded(canonical) && controller.getCacheKeyForURL(canonical))
+        return canonical;
+    } catch {
+      // A malformed escape cannot identify a canonical file.
+    }
+  };
   const candidates = (url, request) => {
     const clean = new URL(url);
     if (policy.stripQuery) clean.search = "";
@@ -120,7 +132,7 @@ export function installWorker(policy, entries, revision, prefix) {
       url.origin === self.location.origin &&
       !excluded(url.pathname) &&
       (policy.stripQuery || !url.search) &&
-      candidates(url, request).some((path) => controller.getCacheKeyForURL(path)),
+      candidates(url, request).some(cachedPath),
     async ({ request, url }) => {
       // Keep verified precaches immutable. Online documents revalidate through
       // HTTP; only a transport failure/timeout falls back to this worker's build.
@@ -136,7 +148,8 @@ export function installWorker(policy, entries, revision, prefix) {
         }
       }
       for (const path of candidates(url, request)) {
-        const response = await controller.matchPrecache(path);
+        const match = cachedPath(path);
+        const response = match && await controller.matchPrecache(match);
         if (response) {
           // Directory HTML needs its canonical URL for relative links/assets.
           // Redirect only after finding a verified navigation alias, never an

@@ -1,10 +1,19 @@
 import { getManifest } from "workbox-build";
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 const workerSource = fileURLToPath(new URL("./worker.mjs", import.meta.url));
+/** Map native directory names to their canonical URL, encoding each name exactly once. */
+export function directoryPageUrl(segments) {
+  for (const name of segments) {
+    if (typeof name !== "string" || !name || name === "." || name === ".." ||
+        name.includes("/") || name.includes("\\") || name.includes("\0"))
+      throw new Error("Offline page directories must contain literal filename segments");
+  }
+  return "/" + [...segments.map(encodeURIComponent), ""].join("/");
+}
 export async function generateOfflineWorker(directory, options) {
   const {
     cachePrefix,
@@ -38,9 +47,17 @@ export async function generateOfflineWorker(directory, options) {
   });
   if (manifest.warnings.length) throw new Error(manifest.warnings.join("\n"));
   const paths = new Map(
-    manifest.manifestEntries.map((entry) => ["/" + entry.url, join(directory, entry.url)]),
+    manifest.manifestEntries.map(({ url: file }) => [
+      "/" + file.split("/").map(encodeURIComponent).join("/"),
+      join(directory, file),
+    ]),
   );
-  for (const url of pages) {
+  for (const page of pages) {
+    if (Array.isArray(page)) {
+      paths.set(directoryPageUrl(page), join(directory, ...page, "index.html"));
+      continue;
+    }
+    const url = page;
     if (
       !url.startsWith("/") ||
       url.includes("?") ||
@@ -66,7 +83,9 @@ export async function generateOfflineWorker(directory, options) {
     .update(workboxNotice)
     .update(ownerNotice);
   for (const [url, path] of [...paths].sort(([a], [b]) => a.localeCompare(b))) {
-    if (excluded(url)) throw new Error("Offline corpus includes excluded endpoint");
+    const rawPath = "/" + relative(directory, path).split(sep).join("/");
+    if (excluded(url) || excluded(rawPath))
+      throw new Error("Offline corpus includes excluded endpoint");
     const body = await readFile(path);
     if (body.length > maxFileBytes) throw new Error("Offline resource exceeds file budget");
     bytes += body.length;

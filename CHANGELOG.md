@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 - unpublished encoded directory pages candidate
+
+Accept literal directory-name segments in `pages` and expose `directoryPageUrl` to compute their canonical precache URLs. Read each HTML file using the original names and verify its bytes under the URL a browser requests. Glob-selected filenames receive the same segment encoding. Includes the verified offline page payload support from main.
+
 ## 0.1.5 - unpublished explicit index document alias candidate
 
 Allow explicit `index.html` document navigations to read verified directory-only corpus entries, including root and nested routes. Preserve exact cached files, resource requests, query and exclusion policies, relative assets and immutable caches. Browser qualification covers directory-only and index-file corpora through three offline/reconnect cycles. No package publication or consumer upgrade.
